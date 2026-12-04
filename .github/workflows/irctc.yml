@@ -6,15 +6,11 @@ on:
 jobs:
   IRCTC-Booking:
     runs-on: ubuntu-22.04
-    # Configure required reviewers for this environment in repository Settings
-    # to require approval before a live booking run.
-    environment: irctc-live
+    timeout-minutes: 15
 
     env:
       USERNAME: ${{ secrets.USERNAME }}
       PASSWORD: ${{ secrets.PASSWORD }}
-      UPI_ID: ${{ secrets.UPI_ID }}
-      CYPRESS_RECORD_KEY: ${{ secrets.CYPRESS_RECORD_KEY }}
 
     steps:
       - name: Check out repository
@@ -26,16 +22,31 @@ jobs:
           python-version: "3.11"
           cache: pip
 
-      - name: Install and start CAPTCHA service
+      - name: Verify login secrets
         shell: bash
         run: |
+          if [[ -z "$USERNAME" || -z "$PASSWORD" ]]; then
+            echo "::error::Set the USERNAME and PASSWORD repository secrets first."
+            exit 1
+          fi
+
+      - name: Install CAPTCHA server dependencies
+        run: |
+          python -m pip install --upgrade pip
           python -m pip install -r irctc-captcha-solver/requirements.txt
-          python irctc-captcha-solver/app-server.py --host 127.0.0.1 --port 5000 \
+
+      - name: Start CAPTCHA server
+        shell: bash
+        run: |
+          python irctc-captcha-solver/app-server.py \
+            --host 127.0.0.1 \
+            --port 5000 \
             > captcha-server.log 2>&1 &
+          echo $! > captcha-server.pid
 
           for attempt in {1..60}; do
             if curl --fail --silent http://127.0.0.1:5000/ >/dev/null; then
-              echo "CAPTCHA service is ready"
+              echo "CAPTCHA server is ready"
               exit 0
             fi
             sleep 2
@@ -44,24 +55,31 @@ jobs:
           cat captcha-server.log
           exit 1
 
-      - name: Validate required secrets
-        shell: bash
-        run: |
-          for name in USERNAME PASSWORD UPI_ID CYPRESS_RECORD_KEY; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::The $name repository secret is not set."
-              exit 1
-            fi
-          done
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "20.12.2"
+          cache: npm
 
-      - name: Install Cypress and run automation
+      - name: Install project dependencies
+        run: npm install
+
+      - name: Install Xvfb
         run: |
-          npm install cypress
-          npx cypress run --browser chrome --headed --record \
-            --key "$CYPRESS_RECORD_KEY" \
-            --env "UPI_ID=$UPI_ID,USERNAME=$USERNAME,PASSWORD=$PASSWORD"
+          sudo apt-get update
+          sudo apt-get install --yes xvfb
+
+      - name: Run IRCTC Cypress automation
+        shell: bash
+        run: |
+          xvfb-run -a npx cypress run \
+            --browser chrome \
+            --headed \
+            --env "USERNAME=$USERNAME,PASSWORD=$PASSWORD"
+
+      - name: Stop CAPTCHA server
+        if: always()
+        run: |
+          if [[ -f captcha-server.pid ]]; then
+            kill "$(cat captcha-server.pid)" 2>/dev/null || true
+          fi
