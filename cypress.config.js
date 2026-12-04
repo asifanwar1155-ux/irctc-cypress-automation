@@ -4,23 +4,26 @@ module.exports = defineConfig({
   projectId: '7afdkj',
 
   defaultCommandTimeout: 120000,
-  // video: true,
 
   e2e: {
     setupNodeEvents(on, config) {
-      // implement node event listeners here
       on('task', {
         log(message) {
-          // Then to see the log messages in the terminal
-          //   cy.task("log", "my message");
           console.log(message + '\n\n');
           return null;
         },
+      });
+
+      // Reduce common automation indicators. This does not bypass IRCTC IP/WAF restrictions.
+      on('before:browser:launch', (browser = {}, launchOptions) => {
+        if (browser.family === 'chromium') {
+          launchOptions.args.push('--disable-blink-features=AutomationControlled');
+          launchOptions.args.push('--disable-features=WebContentsForceDark');
+        }
+        return launchOptions;
       });
     },
     chromeWebSecurity: false,
     experimentalModifyObstructiveThirdPartyCode: true
   },
 });
-
-
