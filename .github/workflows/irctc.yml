@@ -69,6 +69,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes xvfb
 
+
       - name: Run IRCTC Cypress automation
         shell: bash
         run: |
@@ -77,9 +78,19 @@ jobs:
             --headed \
             --env "USERNAME=$USERNAME,PASSWORD=$PASSWORD"
 
+      - name: Upload Cypress screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cypress-screenshots
+          path: cypress/screenshots/
+          if-no-files-found: ignore
+
       - name: Stop CAPTCHA server
         if: always()
         run: |
           if [[ -f captcha-server.pid ]]; then
             kill "$(cat captcha-server.pid)" 2>/dev/null || true
           fi
+
+      
