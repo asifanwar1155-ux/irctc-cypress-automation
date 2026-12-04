@@ -1,74 +1,67 @@
 name: IRCTC Automation Booking
+
 on:
-  push:
-    branches:
-      - 'main'
-  pull_request:
   workflow_dispatch:
-    inputs:
-      USERNAME:
-        required: true
-        type: string
-        description: "Your IRCTC Username"
-      PASSWORD:
-        required: true
-        type: string
-        description: "Your IRCTC Password"
-      UPI_ID:
-        required: true
-        type: string
-        description: "Your UPI ID To Make Payment From"
+
 jobs:
   IRCTC-Booking:
     runs-on: ubuntu-22.04
+    # Configure required reviewers for this environment in repository Settings
+    # to require approval before a live booking run.
+    environment: irctc-live
+
+    env:
+      USERNAME: ${{ secrets.USERNAME }}
+      PASSWORD: ${{ secrets.PASSWORD }}
+      UPI_ID: ${{ secrets.UPI_ID }}
+      CYPRESS_RECORD_KEY: ${{ secrets.CYPRESS_RECORD_KEY }}
 
     steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-        cache: 'pip' # caching pip dependencies
-     - run: |
-        python -m pip install -r irctc-captcha-solver/requirements.txt
-        python irctc-captcha-solver/app-server.py --host 127.0.0.1 --port 5000 \
-          > captcha-server.log 2>&1 &
-    
-        for attempt in {1..60}; do
-          if curl --fail --silent http://127.0.0.1:5000/ >/dev/null; then
-            echo "Server is ready"
-            exit 0
-          fi
-          sleep 2
-        done
-    
-        cat captcha-server.log
-        exit 1
-        PASSWORD=$(jq -r '.inputs.PASSWORD' $GITHUB_EVENT_PATH)
-        USERNAME=$(jq -r '.inputs.USERNAME' $GITHUB_EVENT_PATH)
-        UPI_ID=$(jq -r '.inputs.UPI_ID' $GITHUB_EVENT_PATH)
+      - name: Check out repository
+        uses: actions/checkout@v4
 
-        echo ::add-mask::$PASSWORD
-        echo ::add-mask::$USERNAME
-        echo ::add-mask::$UPI_ID
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
 
-        echo PASSWORD=$PASSWORD >> $GITHUB_ENV
-        echo USERNAME=$USERNAME >> $GITHUB_ENV
-        echo UPI_ID=$UPI_ID >> $GITHUB_ENV
+      - name: Install and start CAPTCHA service
+        shell: bash
+        run: |
+          python -m pip install -r irctc-captcha-solver/requirements.txt
+          python irctc-captcha-solver/app-server.py --host 127.0.0.1 --port 5000 \
+            > captcha-server.log 2>&1 &
 
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:5000/ >/dev/null; then
+              echo "CAPTCHA service is ready"
+              exit 0
+            fi
+            sleep 2
+          done
 
-    # python3 irctc-captcha-solver/app.py "" is used for models to load before starting tatkal tickets 
+          cat captcha-server.log
+          exit 1
 
-    - name: Install Node.js and npm
-      uses: actions/setup-node@v4
-      with:
-        node-version: '20.12.2'
+      - name: Validate required secrets
+        shell: bash
+        run: |
+          for name in USERNAME PASSWORD UPI_ID CYPRESS_RECORD_KEY; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::The $name repository secret is not set."
+              exit 1
+            fi
+          done
 
-    - name: Installing Cypress & Running IRCTC Cypress Automation
-      run: |
-        npm install cypress
-        npx cypress run --browser chrome --headed --record --key a15b31a6-b9ee-4678-b9ac-f45a190851fe --env UPI_ID=${{ inputs.UPI_ID || '' }},USERNAME=${{ inputs.USERNAME || secrets.USERNAME }},PASSWORD=${{ inputs.PASSWORD || secrets.PASSWORD }}
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20.12.2"
 
-    # - name: Running IRCTC Cypress Script
-    #   uses: cypress-io/github-action@v6
-    #   with:
-    #     command: npx cypress run --record --key a15b31a6-b9ee-4678-b9ac-f45a190851fe --env UPI_ID=${{ inputs.UPI_ID || '' }},USERNAME=${{ inputs.USERNAME || secrets.USERNAME }},PASSWORD=${{ inputs.PASSWORD || secrets.PASSWORD }}
+      - name: Install Cypress and run automation
+        run: |
+          npm install cypress
+          npx cypress run --browser chrome --headed --record \
+            --key "$CYPRESS_RECORD_KEY" \
+            --env "UPI_ID=$UPI_ID,USERNAME=$USERNAME,PASSWORD=$PASSWORD"
